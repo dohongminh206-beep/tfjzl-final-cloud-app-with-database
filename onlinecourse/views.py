@@ -1,7 +1,9 @@
 from django.shortcuts import render
 from django.http import HttpResponseRedirect
 # <HINT> Import any new Models here
-from .models import Course, Enrollment
+from .models import Course, Enrollment, Choice, Submission
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.contrib.auth.models import User
 from django.shortcuts import get_object_or_404, render, redirect
 from django.urls import reverse
@@ -86,7 +88,7 @@ class CourseListView(generic.ListView):
 
 class CourseDetailView(generic.DetailView):
     model = Course
-    template_name = 'onlinecourse/course_detail_bootstrap.html'
+    template_name = 'onlinecourse/course_details_bootstrap.html'
 
 
 def enroll(request, course_id):
@@ -131,6 +133,38 @@ def extract_answers(request):
         # For each selected choice, check if it is a correct answer or not
         # Calculate the total score
 #def show_exam_result(request, course_id, submission_id):
+
+
+@login_required
+@require_POST
+def submit(request, course_id):
+    course = get_object_or_404(Course, pk=course_id)
+    enrollment = get_object_or_404(Enrollment, user=request.user, course=course)
+    selected_ids = []
+    for key in request.POST:
+        if key.startswith('choice_'):
+            selected_ids.extend(value for value in request.POST.getlist(key) if value.isdigit())
+    choices = Choice.objects.filter(question__course=course, id__in=selected_ids)
+    submission = Submission.objects.create(enrollment=enrollment)
+    submission.choices.set(choices)
+    return redirect('onlinecourse:show_exam_result', course_id=course.id, submission_id=submission.id)
+
+
+@login_required
+def show_exam_result(request, course_id, submission_id):
+    course = get_object_or_404(Course, pk=course_id)
+    submission = get_object_or_404(Submission, pk=submission_id, enrollment__user=request.user, enrollment__course=course)
+    selected_ids = list(submission.choices.values_list('id', flat=True))
+    questions = course.question_set.prefetch_related('choice_set').all()
+    results = [{'question': question, 'correct': question.is_get_score(selected_ids)} for question in questions]
+    total = sum(item['question'].grade for item in results)
+    earned = sum(item['question'].grade for item in results if item['correct'])
+    score = round(100 * earned / total, 2) if total else 0
+    return render(request, 'onlinecourse/exam_result_bootstrap.html', {
+        'course': course, 'submission': submission, 'results': results,
+        'selected_ids': selected_ids, 'score': score, 'passed': total > 0 and score >= 80,
+    })
+
 
 
 
